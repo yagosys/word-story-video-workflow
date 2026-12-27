@@ -22,8 +22,8 @@ if [[ "$install_browser" == false && "$install_desktop" == true ]]; then
 fi
 
 . /etc/os-release
-if [[ "${ID:-}" != debian ]]; then
-  echo 'Run this installer inside Debian.' >&2
+if [[ "${ID:-}" != debian && ( "${ID:-}" != ubuntu || "$install_browser" == true || "$install_codex" == true ) ]]; then
+  echo 'Use Debian for the full installer or Ubuntu with --render-only.' >&2
   exit 1
 fi
 
@@ -76,8 +76,9 @@ from PIL import ImageFont
 
 font = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 24, index=2)
 assert 'CJK SC' in font.getname()[0], font.getname()
+ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 24)
 PY
 ffmpeg -hide_banner -encoders | awk '$2 == "libx264" { found = 1 } END { exit !found }'
 ffprobe -version >/dev/null
 espeak-ng -q -v cmn '安装完成。'
-echo 'Debian video rendering dependencies are ready.'
+echo 'Video rendering dependencies are ready.'

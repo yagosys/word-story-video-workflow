@@ -2,6 +2,18 @@
 
 仓库包含两个 Codex 技能。`$word-story-video` 研究词源并制作中文 MP4，`$bilibili-video-publish` 在浏览器中上传，使用原投稿页右侧的「小B帮你填」，按用户授权投稿并核对回执。
 
+## Codex Cloud
+
+在 Codex 的 **Work in → Cloud → Select environment → Create environment** 中选择本仓库。环境的 Install script 从仓库根目录执行以下命令。支持 Debian 和 Ubuntu 的 APT 环境。
+
+```bash
+bash install-debian.sh --render-only
+```
+
+脚本安装并检查 FFmpeg、Pillow、中文字体、音标字体和 eSpeak NG 普通话。保留 Codex Cloud 提供的桌面和浏览器。任务使用 `/usr/bin/python3` 调用渲染器，以加载通过 APT 安装的 Pillow。环境配置完成后，从发布的环境启动一个新任务，确认依赖可用，再用下文的任务示例制作视频。
+
+投稿需要当前任务能控制共享浏览器，并且该浏览器能打开 B 站。在任务的 **Desktop** 中接管 Chromium，手工登录 B 站后交还控制。成片和浏览器使用同一任务环境。若新任务需要重新登录，在新的共享桌面完成认证。
+
 ## Debian VM
 
 把仓库克隆到 VM，在仓库目录中运行 `bash install-debian.sh`。脚本通过 Debian APT 安装 FFmpeg、Pillow、Noto CJK 字体、eSpeak NG 普通话和所需的基础工具。有 Chrome、Chromium 或 Codex Cloud 自带浏览器时会复用。已有 Codex 的 VM 直接使用；独立 VM 需要安装 Codex CLI 时，由普通账户运行 `bash install-debian.sh --with-codex`。系统包安装需要 root 或该账户已有的非交互 sudo 权限。只装渲染依赖时用 `--render-only`，需要从无桌面的独立 VM 安装 XFCE 时用 `--with-desktop`。
