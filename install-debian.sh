@@ -3,16 +3,23 @@ set -euo pipefail
 
 install_browser=true
 install_codex=false
+install_desktop=false
 for option in "$@"; do
   case "$option" in
     --render-only) install_browser=false ;;
     --with-codex) install_codex=true ;;
+    --with-desktop) install_desktop=true ;;
     -h|--help)
-      echo 'Usage: ./install-debian.sh [--render-only] [--with-codex]'
+      echo 'Usage: ./install-debian.sh [--render-only | --with-desktop] [--with-codex]'
       exit 0 ;;
     *) echo "Unknown option: $option" >&2; exit 2 ;;
   esac
 done
+
+if [[ "$install_browser" == false && "$install_desktop" == true ]]; then
+  echo '--render-only and --with-desktop cannot be used together.' >&2
+  exit 2
+fi
 
 . /etc/os-release
 if [[ "${ID:-}" != debian ]]; then
@@ -34,6 +41,9 @@ if [[ "$install_browser" == true ]] && ! command -v cloud-agent-browser-runtime 
 fi
 if [[ "$install_codex" == true ]]; then
   packages+=(curl)
+fi
+if [[ "$install_desktop" == true ]]; then
+  packages+=(dbus-x11 lightdm lightdm-gtk-greeter xfce4 xorg xterm)
 fi
 
 missing=()
