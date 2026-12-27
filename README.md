@@ -14,6 +14,12 @@ bash install-cloud.sh
 
 投稿需要当前任务能控制共享浏览器，并且该浏览器能打开 B 站。在任务的 **Desktop** 中接管 Chromium，手工登录 B 站后交还控制。成片和浏览器使用同一任务环境。若新任务需要重新登录，在新的共享桌面完成认证。
 
+### 可选的 B 站个人凭据
+
+在私有 Cloud 环境的 **Environment variables** 中，将 `bilibili_username` 和 `bilibili_password` 配为 **Personal**。在 [Personal vault](https://chatgpt.com/settings/codex-cloud?tab=personal-vault) 中分别保存同名 **Environment variable**，将 **Applies to** 设为 **Selected environments** 并只选此环境。新任务可以读取所请求的个人变量。按 [Codex Cloud 文档](https://learn.chatgpt.com/docs/environments/cloud-environments#configure-environment-variables-and-network-secrets)，直接变量值对任务可读。
+
+先检查 Chromium 是否已有登录。若需要重新登录，账号密码仅用于用户授权的 B 站官方登录页面。使用支持私密填充的工具，或交还桌面由用户输入。B 站要求扫码、短信或其他验证时保留页面并交接。凭据值应留在个人保管库或本机受保护的 `.env`，避免写入命令输出、聊天或仓库。
+
 ### 通过已授权的 SOCKS5 代理访问 B 站
 
 在私有 Cloud 环境中设置托管 Tailscale。设备授权密钥启用 Reusable 和 Ephemeral，并使用 `tag:codex-cloud`。Tailnet 策略只给这个标签到代理服务器 Tailnet IPv4 的 `tcp:6007` 授权。保留服务器现有公网服务规则，并为 `tailscale0` 的 IPv4 和 IPv6 入站设置 UFW 拒绝规则。此方案由 UFW 管理服务器的防火墙，服务器 Tailscale 使用 `--netfilter-mode=off`，以普通节点加入 Tailnet。服务器的 SOCKS5 使用可热加载的 JSON 地址白名单。
