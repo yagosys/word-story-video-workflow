@@ -14,6 +14,26 @@ bash install-cloud.sh
 
 投稿需要当前任务能控制共享浏览器，并且该浏览器能打开 B 站。在任务的 **Desktop** 中接管 Chromium，手工登录 B 站后交还控制。成片和浏览器使用同一任务环境。若新任务需要重新登录，在新的共享桌面完成认证。
 
+### 通过已授权的 SOCKS5 代理访问 B 站
+
+在私有 Cloud 环境中设置托管 Tailscale。设备授权密钥启用 Reusable 和 Ephemeral，并使用 `tag:codex-cloud`。Tailnet 策略只给这个标签到代理服务器 Tailnet IPv4 的 `tcp:6007` 授权。保留服务器现有公网服务规则，并为 `tailscale0` 的 IPv4 和 IPv6 入站设置 UFW 拒绝规则。此方案由 UFW 管理服务器的防火墙，服务器 Tailscale 使用 `--netfilter-mode=off`，以普通节点加入 Tailnet。服务器的 SOCKS5 使用可热加载的 JSON 地址白名单。
+
+在代理服务器上安装同步脚本。参数分别是服务器的 Tailnet IPv4 和当前 SOCKS5 白名单路径。迁移本工作流以前手工设置的单地址 UFW 和白名单规则时，可在最后传入那个已授权的 Cloud 节点 IPv4 来接管该规则。
+
+```bash
+sudo bash install-codex-tailnet.sh SERVER_TAILNET_IPV4 /absolute/path/to/socks-allowlist.json
+```
+
+定时器核对已登录且在线的 `tag:codex-cloud` 节点，为每个节点同步精确到地址的 `tailscale0` → `6007/tcp` 放行和 SOCKS5 白名单。节点离线后移除脚本管理的条目。可用 `systemctl status word-story-codex-access.timer` 和 `journalctl -u word-story-codex-access.service` 核对同步状态。
+
+在私有 Cloud 环境的运行时变量中设置 `BILIBILI_SOCKS_TARGET=SERVER_TAILNET_IPV4:6007`，保存配置并启动新任务。把工作区 checkout 同步到所需的 GitHub 提交，打开 Desktop，再执行以下命令。启动器通过 Cloud 的托管 TCP 代理建立仅监听回环地址的 SOCKS5 转发，验证 B 站首页后打开专用 Chromium。`--check-only` 只验证网络并准备转发。默认浏览器状态目录为 `.bilibili-browser/`，同一任务重跑时复用。
+
+```bash
+python3 scripts/cloud-bilibili-browser.py
+```
+
+在专用 Chromium 完成 B 站登录，然后交还桌面控制。独立 Debian VM 或已能直接访问 B 站的环境，可继续使用其现有浏览器。
+
 ## Debian VM
 
 把仓库克隆到 VM，在仓库目录中运行 `bash install-debian.sh`。脚本通过 Debian APT 安装 FFmpeg、Pillow、Noto CJK 字体、eSpeak NG 普通话和所需的基础工具。有 Chrome、Chromium 或 Codex Cloud 自带浏览器时会复用。已有 Codex 的 VM 直接使用；独立 VM 需要安装 Codex CLI 时，由普通账户运行 `bash install-debian.sh --with-codex`。系统包安装需要 root 或该账户已有的非交互 sudo 权限。只装渲染依赖时用 `--render-only`，需要从无桌面的独立 VM 安装 XFCE 时用 `--with-desktop`。
@@ -40,3 +60,21 @@ runcmd:
 > 使用 $word-story-video 自动选一个英语单词，在当前目录生成并验证一条 MP4。再使用 $bilibili-video-publish 上传，在原投稿页右侧用小B完成必选项、知识分区和简介，核对后立即投稿，给我本地成片路径和投稿回执。
 
 Debian 使用本机 eSpeak NG 语音。成片前试听中英文发音，并在浏览器投稿页上按实际制作方式核对 AI 创作声明。
+
+## 批量投稿与续跑
+
+一次授权四条时，先确定四个互不重复的单词和可查重的标题。每条成片独立保存 MP4、脚本和来源。把账本放在同一个输出目录，并在每条通过画面及音轨检查后登记成片。
+
+```bash
+python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json init WORD1 WORD2 WORD3 WORD4
+python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json ready WORD1 --file /absolute/path/to/WORD1.mp4 --title '稿件实际标题'
+```
+
+逐条使用投稿技能，先在稿件管理查关键词和完整标题，有匹配条目时核对素材和状态。对仍待投稿的 `ready` 条目，上传并核对表单后，在点击「立即投稿」前执行 `bilibili-batch.py 帐本路径 begin WORD1`。这个操作会复核 MP4 的 SHA-256 并将条目标为 `pending`。在看到成功回执或确认稿件管理中的对应稿件后，用 `confirm` 登记；有 BV 时加 `--bv`，有准确状态时加 `--site-status`。
+
+```bash
+python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json confirm WORD1 --evidence success-page
+python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json list
+```
+
+续跑时复用同一账本、成片和浏览器配置。跳过 `submitted`。先复查 `pending`，有匹配稿件时用 `--evidence matching-management-entry` 补记；没有明确回执时保留 `pending` 供用户处理。同批其他 `ready` 条目仍可按各自授权继续。结束时按单词给出成片路径、稿件状态和可见视频链接。
