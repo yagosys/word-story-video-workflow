@@ -1,0 +1,4 @@
+interface:
+  display_name: "哔哩哔哩视频投稿"
+  short_description: "Upload and submit Bilibili videos with XiaoB"
+  default_prompt: "使用 $bilibili-video-publish 处理这个视频，让小B填写必选项和简介，核对分区后立即投稿。"

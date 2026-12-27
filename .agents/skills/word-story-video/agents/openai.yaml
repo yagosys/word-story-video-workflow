@@ -1,0 +1,4 @@
+interface:
+  display_name: "单词记忆短视频"
+  short_description: "Teach English words through etymology and recall"
+  default_prompt: "使用 $word-story-video 选一个英文单词，讲清词源、引申义和怎么记，再做成短视频。"
