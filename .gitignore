@@ -1,4 +1,6 @@
 __pycache__/
+.cloud-runtime/
+.cloud-speech.*/
 *.mp4
 *-script.json
 *-sources.md

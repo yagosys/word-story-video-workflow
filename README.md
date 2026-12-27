@@ -7,10 +7,10 @@
 在 Codex 的 **Work in → Cloud → Select environment → Create environment** 中选择本仓库。环境的 Install script 从仓库根目录执行以下命令。支持 Debian 和 Ubuntu 的 APT 环境。
 
 ```bash
-bash install-debian.sh --render-only
+bash install-cloud.sh
 ```
 
-脚本安装并检查 FFmpeg、Pillow、中文字体、音标字体和 eSpeak NG 普通话。保留 Codex Cloud 提供的桌面和浏览器。任务使用 `/usr/bin/python3` 调用渲染器，以加载通过 APT 安装的 Pillow。环境配置完成后，从发布的环境启动一个新任务，确认依赖可用，再用下文的任务示例制作视频。
+脚本检查 FFmpeg、Pillow、中文字体、音标字体和 eSpeak NG 普通话。在系统包不能直接安装且只缺 eSpeak NG 的托管镜像里，它用 APT 从配置好的软件源下载语音依赖，解包到仓库内的 `.cloud-runtime/`，渲染器会自动找到它。保留 Codex Cloud 提供的桌面和浏览器。任务使用 `/usr/bin/python3` 调用渲染器，以加载系统的 Pillow。环境配置完成后，从发布的环境启动一个新任务，确认依赖可用，再用下文的任务示例制作视频。
 
 投稿需要当前任务能控制共享浏览器，并且该浏览器能打开 B 站。在任务的 **Desktop** 中接管 Chromium，手工登录 B 站后交还控制。成片和浏览器使用同一任务环境。若新任务需要重新登录，在新的共享桌面完成认证。
 

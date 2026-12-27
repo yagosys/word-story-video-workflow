@@ -23,6 +23,9 @@ if sys.platform == 'darwin':
     IPA_FONT = Path('/System/Library/Fonts/Supplemental/Arial.ttf')
 else:
     SPEECH_ENGINE = 'espeak-ng'
+    local_speech = Path(__file__).resolve().parents[4] / '.cloud-runtime/bin/espeak-ng'
+    if not shutil.which(SPEECH_ENGINE) and local_speech.is_file():
+        SPEECH_ENGINE = str(local_speech)
     FONT = Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
     FONT_INDEX = 2  # Simplified Chinese face in Debian's Noto Sans CJK collection.
     IPA_FONT = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
@@ -39,7 +42,7 @@ def synthesize(data, text, path):
         run(['say', '-v', voice, '-r', rate, '-o', str(path), text])
     else:
         voice = data.get('linux_voice', 'cmn')
-        run(['espeak-ng', '-v', voice, '-s', rate, '-w', str(path), '--', text])
+        run([SPEECH_ENGINE, '-v', voice, '-s', rate, '-w', str(path), '--', text])
 
 
 def fit_lines(draw, text, font, max_width):
