@@ -32,7 +32,7 @@ if [[ "$install_codex" == true && "$EUID" == 0 ]]; then
   exit 1
 fi
 
-packages=(ca-certificates espeak-ng ffmpeg fonts-noto-cjk git python3 python3-pil)
+packages=(ca-certificates espeak-ng ffmpeg fonts-dejavu-core fonts-noto-cjk git python3 python3-pil)
 if [[ "$install_browser" == true ]] && ! command -v cloud-agent-browser-runtime >/dev/null; then
   packages+=(scrot xclip xdotool)
   if ! command -v chromium google-chrome google-chrome-stable >/dev/null; then

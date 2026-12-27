@@ -20,10 +20,12 @@ if sys.platform == 'darwin':
     SPEECH_ENGINE = 'say'
     FONT = Path('/System/Library/Fonts/STHeiti Medium.ttc')
     FONT_INDEX = 0
+    IPA_FONT = Path('/System/Library/Fonts/Supplemental/Arial.ttf')
 else:
     SPEECH_ENGINE = 'espeak-ng'
     FONT = Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
     FONT_INDEX = 2  # Simplified Chinese face in Debian's Noto Sans CJK collection.
+    IPA_FONT = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
 
 
 def run(args):
@@ -81,6 +83,9 @@ def validate(data):
         img = Path(s['image'])
         if not img.is_absolute() or not img.is_file():
             raise ValueError(f'scene {n}: image must be an existing absolute path')
+        pause = s.get('pause_after', 0.25)
+        if type(pause) not in (int, float) or not 0 <= pause <= 10:
+            raise ValueError(f'scene {n}: pause_after must be 0–10 seconds')
     if len({str(Path(s['image']).resolve()) for s in scenes}) < 3:
         raise ValueError('use at least three different scene images')
     if not 120 <= int(data.get('speech_rate', 185)) <= 240:
@@ -104,7 +109,12 @@ def make_overlay(scene, number, path):
     draw.text((48, 115), heading[0], font=font(34), fill='white')
     draw.rounded_rectangle((26, 865, 694, 1215), 22, fill=(5, 15, 25, 224))
     heroes = fit_lines(draw, scene['hero'], font(43), 615)
-    subtitles = fit_lines(draw, scene['subtitle'], font(31), 615)
+    subtitle = scene['subtitle']
+    # Keep standalone IPA in a Latin font with a complete phonetic alphabet.
+    subtitle_font = font(31)
+    if re.fullmatch(r'/[ -~\u00a0-\u036f]+/', subtitle):
+        subtitle_font = ImageFont.truetype(str(IPA_FONT), 31)
+    subtitles = fit_lines(draw, subtitle, subtitle_font, 615)
     if len(heroes) > 2 or len(subtitles) > 4:
         raise ValueError(f'scene {number}: hero/subtitle too long for screen')
     y = 885
@@ -113,7 +123,7 @@ def make_overlay(scene, number, path):
         y += 54
     y += 12
     for line in subtitles:
-        draw.text((50, y), line, font=font(31), fill=(241, 246, 244))
+        draw.text((50, y), line, font=subtitle_font, fill=(241, 246, 244))
         y += 43
     if y > 1155:
         raise ValueError(f'scene {number}: text overlaps credit')
@@ -167,18 +177,19 @@ def main():
         for i, scene in enumerate(scenes):
             suffix = 'aiff' if SPEECH_ENGINE == 'say' else 'wav'
             narration = temp / f'{i}.{suffix}'
-            clip = temp / f'{i}.mp4'
+            clip = temp / f'{i}.mov'
             synthesize(data, scene['narration'], narration)
-            seconds = duration(narration) + 0.25
+            seconds = duration(narration) + scene.get('pause_after', 0.25)
             fps = str(data.get('fps', 24))
             graph = "[0:v]crop=720:1280:x='40+20*sin(t/4)':y='70+30*sin(t/5)'[bg];[bg][1:v]overlay=x=0:y='if(lt(t,0.5),40*(1-t/0.5),0)':shortest=1,format=yuv420p[v]"
-            run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-bg.jpg'), '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-overlay.png'), '-i', str(narration), '-filter_complex', graph, '-map', '[v]', '-map', '2:a', '-t', f'{seconds:.3f}', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', str(clip)])
+            run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-bg.jpg'), '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-overlay.png'), '-i', str(narration), '-filter_complex', graph, '-map', '[v]', '-map', '2:a', '-af', 'apad', '-t', f'{seconds:.3f}', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'pcm_s16le', str(clip)])
             clips.append(clip)
         # concat list has controlled filenames under tempfile, not user-provided paths.
         listing = temp / 'concat.txt'
         listing.write_text(''.join(f"file '{x.name}'\n" for x in clips), encoding='utf-8')
         built = temp / 'video.mp4'
-        run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '1', '-i', str(listing), '-c', 'copy', '-movflags', '+faststart', str(built)])
+        # Encode AAC once so each scene transition avoids separate encoder priming.
+        run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '1', '-i', str(listing), '-c:v', 'copy', '-c:a', 'aac', '-af', 'aresample=async=1:first_pts=0', '-movflags', '+faststart', str(built)])
         secs = duration(built)
         if not 40 <= secs <= 90:
             raise SystemExit(f'Rendered duration {secs:.1f}s is outside 40–90s; revise narration and try again.')
