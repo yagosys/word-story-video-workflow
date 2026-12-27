@@ -16,7 +16,7 @@ if ! command -v espeak-ng >/dev/null && [[ ! -x "$runtime_dir/bin/espeak-ng" ]];
   trap 'rm -rf -- "$download_dir"' EXIT
   mkdir -p "$download_dir/lists" "$download_dir/packages" "$download_dir/runtime/bin"
   apt_options=(-o "Dir::State::lists=$download_dir/lists")
-  apt-get "${apt_options[@]}" update
+  apt-get "${apt_options[@]}" update --error-on=any
   (
     cd "$download_dir/packages"
     apt-get "${apt_options[@]}" download espeak-ng espeak-ng-data libespeak-ng1 libpcaudio0 libsonic0
@@ -36,7 +36,8 @@ if [[ -z "$library" || -z "$data" ]]; then
   exit 1
 fi
 export LD_LIBRARY_PATH="$(dirname -- "$library")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$runtime/usr/bin/espeak-ng" --path="$(dirname -- "$data")" "$@"
+export ESPEAK_DATA_PATH="$(dirname -- "$data")"
+exec "$runtime/usr/bin/espeak-ng" "$@"
 SH
   chmod +x "$download_dir/runtime/bin/espeak-ng"
   "$download_dir/runtime/bin/espeak-ng" -q -v cmn '安装自检。'
