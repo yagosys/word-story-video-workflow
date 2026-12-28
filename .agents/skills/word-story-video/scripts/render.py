@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render a sourced word-story manifest into a vertical narrated MP4."""
 import argparse
+import html
 import json
 import re
 import shutil
@@ -16,6 +17,16 @@ except ImportError:
     raise SystemExit('Missing dependency: Pillow. Install it in the Python environment first.')
 
 W, H = 720, 1280
+SERIES_SPEECH = {
+    'profile': 'word-story-v1',
+    'engine': 'eSpeak NG',
+    'version': '1.52.0',
+    'voice': 'cmn',
+    'english_voice': 'en-us',
+    'rate': 205,
+}
+ENGLISH_RUN = r"[A-Za-z]+(?:[’'\-][A-Za-z]+)*(?:[ \t]+[A-Za-z]+(?:[’'\-][A-Za-z]+)*)*"
+LOCAL_ESPEAK = Path(__file__).resolve().parents[4] / '.cloud-runtime/bin/espeak-ng'
 if sys.platform == 'darwin':
     SPEECH_ENGINE = 'say'
     FONT = Path('/System/Library/Fonts/STHeiti Medium.ttc')
@@ -23,9 +34,8 @@ if sys.platform == 'darwin':
     IPA_FONT = Path('/System/Library/Fonts/Supplemental/Arial.ttf')
 else:
     SPEECH_ENGINE = 'espeak-ng'
-    local_speech = Path(__file__).resolve().parents[4] / '.cloud-runtime/bin/espeak-ng'
-    if not shutil.which(SPEECH_ENGINE) and local_speech.is_file():
-        SPEECH_ENGINE = str(local_speech)
+    if not shutil.which(SPEECH_ENGINE) and LOCAL_ESPEAK.is_file():
+        SPEECH_ENGINE = str(LOCAL_ESPEAK)
     FONT = Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
     FONT_INDEX = 2  # Simplified Chinese face in Debian's Noto Sans CJK collection.
     IPA_FONT = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
@@ -35,14 +45,77 @@ def run(args):
     subprocess.run(args, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
-def synthesize(data, text, path):
-    rate = str(data.get('speech_rate', 185))
-    if SPEECH_ENGINE == 'say':
-        voice = data.get('voice', 'Tingting')
-        run(['say', '-v', voice, '-r', rate, '-o', str(path), text])
-    else:
-        voice = data.get('linux_voice', 'cmn')
-        run([SPEECH_ENGINE, '-v', voice, '-s', rate, '-w', str(path), '--', text])
+def resolve_speech(data):
+    profile = data.get('speech_profile')
+    if profile is None:
+        engine = 'say' if SPEECH_ENGINE == 'say' else 'eSpeak NG'
+        voice = data.get('voice', 'Tingting') if engine == 'say' else data.get('linux_voice', 'cmn')
+        if not shutil.which(SPEECH_ENGINE):
+            raise ValueError(f'Missing executable: {SPEECH_ENGINE}')
+        return SPEECH_ENGINE, {'engine': engine, 'voice': voice, 'rate': int(data.get('speech_rate', 185))}
+
+    if profile != SERIES_SPEECH['profile']:
+        raise ValueError(f'Unknown speech profile: {profile}')
+    if 'voice' in data or 'linux_voice' in data or int(data.get('speech_rate', SERIES_SPEECH['rate'])) != SERIES_SPEECH['rate']:
+        raise ValueError(f'{profile} fixes the voice and speech rate; remove manifest voice and rate overrides')
+
+    version = SERIES_SPEECH['version']
+    candidates = dict.fromkeys(filter(None, (
+        shutil.which(str(LOCAL_ESPEAK)),
+        shutil.which(str(Path.home() / '.local/bin/espeak-ng')),
+        shutil.which('espeak-ng'),
+    )))
+    for engine in candidates:
+        if '.work' in Path(engine).resolve().parts:
+            continue
+        result = subprocess.run([engine, '--version'], capture_output=True, text=True)
+        if result.returncode == 0 and re.search(rf'eSpeak NG\s+text-to-speech:\s+{re.escape(version)}(?=\s|$)', result.stdout):
+            return engine, SERIES_SPEECH.copy()
+    raise ValueError(f'{profile} requires eSpeak NG {version}; install the approved engine before rendering')
+
+
+def tagged_narration(text, languages):
+    def voice_tag(locale, phrase):
+        return f' <voice name="{locale}"> {html.escape(phrase, quote=False)} </voice> '
+
+    def tag_english(section):
+        parts = []
+        start = 0
+        for match in re.finditer(ENGLISH_RUN, section, re.ASCII):
+            parts.append(html.escape(section[start:match.start()]))
+            parts.append(voice_tag(SERIES_SPEECH['english_voice'], match[0]))
+            start = match.end()
+        parts.append(html.escape(section[start:]))
+        return ''.join(parts)
+
+    overrides = {phrase.casefold(): locale for phrase, locale in languages.items()}
+    if not overrides:
+        return tag_english(text)
+    foreign = [rf'(?<![A-Za-z]){re.escape(phrase)}(?![A-Za-z])' for phrase in sorted(overrides, key=len, reverse=True)]
+    matcher = re.compile('|'.join(foreign), re.IGNORECASE)
+    result = []
+    start = 0
+    for match in matcher.finditer(text):
+        result.append(tag_english(text[start:match.start()]))
+        phrase = match[0]
+        result.append(voice_tag(overrides[phrase.casefold()], phrase))
+        start = match.end()
+    result.append(tag_english(text[start:]))
+    return ''.join(result)
+
+
+def synthesize(engine, speech, text, path, languages):
+    voice = speech['voice']
+    rate = str(speech['rate'])
+    if speech['engine'] == 'say':
+        run([engine, '-v', voice, '-r', rate, '-o', str(path), text])
+        return
+
+    args = [engine, '-v', voice, '-s', rate, '-w', str(path)]
+    if speech.get('profile') == SERIES_SPEECH['profile']:
+        args.append('-m')
+        text = tagged_narration(text, languages)
+    run([*args, '--', text])
 
 
 def fit_lines(draw, text, font, max_width):
@@ -93,6 +166,12 @@ def validate(data):
         raise ValueError('use at least three different scene images')
     if not 120 <= int(data.get('speech_rate', 185)) <= 240:
         raise ValueError('speech_rate must be 120–240')
+    languages = data.get('speech_languages', {})
+    if not isinstance(languages, dict) or any(
+        not phrase.strip() or not isinstance(locale, str) or not re.fullmatch(r'[a-z]{2,3}(?:-[a-z0-9]+)*', locale)
+        for phrase, locale in languages.items()
+    ):
+        raise ValueError('speech_languages must map spoken phrases to eSpeak NG language tags')
     if not 15 <= int(data.get('fps', 24)) <= 30:
         raise ValueError('fps must be 15–30')
     return word.lower()
@@ -152,11 +231,24 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--manifest', required=True, type=Path)
     p.add_argument('--output-dir', type=Path, default=Path.cwd())
-    p.add_argument('--check-only', action='store_true')
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument('--check-only', action='store_true')
+    modes.add_argument('--preview-narration', type=Path, help='Synthesize the first scene for an audio check')
     args = p.parse_args()
     data = json.loads(args.manifest.read_text(encoding='utf-8'))
     word = validate(data)
-    for executable in ('ffmpeg', 'ffprobe', SPEECH_ENGINE):
+    engine, speech = resolve_speech(data)
+    languages = data.get('speech_languages', {})
+    suffix = '.aiff' if speech['engine'] == 'say' else '.wav'
+    if args.preview_narration:
+        preview = args.preview_narration
+        if preview.suffix.lower() != suffix or preview.exists():
+            raise ValueError(f'Provide a new {suffix} path for the narration preview')
+        synthesize(engine, speech, data['scenes'][0]['narration'], preview, languages)
+        print(preview)
+        return
+
+    for executable in ('ffmpeg', 'ffprobe'):
         if not shutil.which(executable):
             raise SystemExit(f'Missing executable: {executable}')
     if not FONT.is_file():
@@ -178,10 +270,9 @@ def main():
             return
         clips = []
         for i, scene in enumerate(scenes):
-            suffix = 'aiff' if SPEECH_ENGINE == 'say' else 'wav'
-            narration = temp / f'{i}.{suffix}'
+            narration = temp / f'{i}{suffix}'
             clip = temp / f'{i}.mov'
-            synthesize(data, scene['narration'], narration)
+            synthesize(engine, speech, scene['narration'], narration, languages)
             seconds = duration(narration) + scene.get('pause_after', 0.25)
             fps = str(data.get('fps', 24))
             graph = "[0:v]crop=720:1280:x='40+20*sin(t/4)':y='70+30*sin(t/5)'[bg];[bg][1:v]overlay=x=0:y='if(lt(t,0.5),40*(1-t/0.5),0)':shortest=1,format=yuv420p[v]"
@@ -203,7 +294,7 @@ def main():
     lines += ['', '## 画面说明', '', '场景画面及标注：']
     lines += [f'- 第 {i} 场：{s["credit"]}' for i, s in enumerate(data['scenes'], 1)]
     sources_file.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    script_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    script_file.write_text(json.dumps({**data, 'rendered_speech': speech}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(f'{target}\n{sources_file}\n{script_file}\nDuration: {secs:.1f}s')
 
 

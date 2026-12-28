@@ -9,6 +9,7 @@
   "word": "shelve",
   "phonetic": "/ʃelv/",
   "title": "为什么 shelve 是搁置？",
+  "speech_profile": "word-story-v1",
   "memory": {
     "word_form": "shelf 是架子。记拼写时，把 shelf 词尾的 f 换成 ve，拼成 shelve。",
     "meaning_bridge": "把东西放到架子上 → 暂时收起来不用 → 把计划暂缓处理。",
@@ -24,7 +25,9 @@
 }
 ```
 
-以上仅示意格式，链接是占位符，不可用于实际成片。字数长时拆场次；单场字幕显示最多 4 行，超过会验证失败。所有资料都要真实核验。`word` 用英文单词和连字符；图片为已生成或用户授权的本地图片。可设置 `voice`（macOS `say -v`，默认 `Tingting`）、`linux_voice`（Debian `espeak-ng -v`，默认 `cmn`）、`speech_rate`（120–240，默认 185）和 `fps`（15–30，默认 24）。在目标机器试听普通话与目标词，实测时长后再定语速。
+以上仅示意格式，链接是占位符，不可用于实际成片。字数长时拆场次；单场字幕显示最多 4 行，超过会验证失败。所有资料都要真实核验。`word` 用英文单词和连字符；图片为已生成或用户授权的本地图片。`fps` 接受 15–30，默认 24。
+
+新一期使用 `word-story-v1`。它固定 eSpeak NG 1.52.0、普通话 `cmn`、英文 `en-us` 和语速 205，渲染器将实际配置写入 `rendered_speech`。将 IPA 留给字幕，旁白使用正常单词和句子。需要读其他语言的真实借词时，可用 `"speech_languages": {"quaranta": "it"}` 指定词组的语言。预览示例为 `python3 scripts/render.py --manifest episode.json --preview-narration /tmp/episode-preview.wav`。与锁定配置冲突的 `voice`、`linux_voice` 或 `speech_rate` 会报错。没有 `speech_profile` 的旧脚本仍使用原来的系统声音设置。
 
 ## 词形拆解示例
 

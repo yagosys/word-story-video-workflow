@@ -65,7 +65,7 @@ runcmd:
 
 > 使用 $word-story-video 自动选一个英语单词，在当前目录生成并验证一条 MP4。再使用 $bilibili-video-publish 上传，在原投稿页右侧用小B完成必选项、知识分区和简介，核对后立即投稿，给我本地成片路径和投稿回执。
 
-Debian 使用本机 eSpeak NG 语音。成片前试听中英文发音，并在浏览器投稿页上按实际制作方式核对 AI 创作声明。
+系列新视频使用 `word-story-v1` 配音，固定 eSpeak NG 1.52.0、普通话 `cmn`、美式英语 `en-us` 与语速 205。先用渲染器的 `--preview-narration` 试听，再检查成片的中英文读音和脚本中的 `rendered_speech`。如果环境缺少这个版本，安装后再渲染。投稿页按实际制作方式核对 AI 创作声明。
 
 ## 批量投稿与续跑
 
