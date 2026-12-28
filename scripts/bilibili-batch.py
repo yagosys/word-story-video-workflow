@@ -2,6 +2,7 @@
 """Keep a crash-safe checkpoint for a batch of browser submissions."""
 
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -11,12 +12,21 @@ import re
 import tempfile
 
 
+STAGES = ("files-ready", "creator-center", "duplicate-check", "upload", "form", "submit", "receipt")
+
+
 def digest(path):
     sha = hashlib.sha256()
     with path.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             sha.update(chunk)
     return sha.hexdigest()
+
+
+def checkpoint(item, stage, observation=None):
+    item["checkpoint"] = {"stage": stage, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if observation:
+        item["checkpoint"]["observation"] = observation
 
 
 def save(path, data):
@@ -68,18 +78,28 @@ def run(args):
         if not title or any(entry is not item and entry.get("title") == title for entry in items):
             raise ValueError("Provide a distinct submission title")
         item.update(state="ready", file=str(media), sha256=digest(media), title=title)
+        checkpoint(item, "files-ready")
+    elif args.command == "checkpoint":
+        if item["state"] not in ("ready", "pending"):
+            raise ValueError("Only active submissions can record progress")
+        observation = " ".join(args.observation.split())
+        if not observation or len(observation) > 240:
+            raise ValueError("Record a brief observed result or error (1–240 characters)")
+        checkpoint(item, args.stage, observation)
     elif args.command == "begin":
         if item["state"] != "ready":
             raise ValueError("Only a ready video can be submitted; reconcile pending items in Bilibili")
         if digest(Path(item["file"])) != item["sha256"]:
             raise ValueError("The MP4 has changed since it was verified")
         item["state"] = "pending"
+        checkpoint(item, "submit")
     elif args.command == "confirm":
         if item["state"] not in ("ready", "pending"):
             raise ValueError("Only ready or pending videos can receive a receipt")
         if args.bv and not re.fullmatch(r"BV[0-9A-Za-z]{10}", args.bv):
             raise ValueError("Expected a valid BV identifier")
         item.update(state="submitted", evidence=args.evidence, bv=args.bv, site_status=args.site_status)
+        checkpoint(item, "receipt")
     save(path, items)
     print(json.dumps(item, ensure_ascii=False))
 
@@ -94,6 +114,10 @@ def main():
     ready.add_argument("word")
     ready.add_argument("--file", type=Path, required=True)
     ready.add_argument("--title", required=True)
+    progress = commands.add_parser("checkpoint")
+    progress.add_argument("word")
+    progress.add_argument("stage", choices=STAGES)
+    progress.add_argument("--observation", required=True)
     commands.add_parser("begin").add_argument("word")
     confirmed = commands.add_parser("confirm")
     confirmed.add_argument("word")

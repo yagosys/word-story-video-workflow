@@ -69,18 +69,19 @@ runcmd:
 
 ## 批量投稿与续跑
 
-一次授权四条时，先确定四个互不重复的单词和可查重的标题。每条成片独立保存 MP4、脚本和来源。把账本放在同一个输出目录，并在每条通过画面及音轨检查后登记成片。
+先为本次授权的每一条成片确定可以查重的标题。每条独立保存 MP4、脚本和来源。把账本放在同一个输出目录，并在每条通过画面及音轨检查后登记成片。
 
 ```bash
-python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json init WORD1 WORD2 WORD3 WORD4
+python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json init WORD1 WORD2
 python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json ready WORD1 --file /absolute/path/to/WORD1.mp4 --title '稿件实际标题'
 ```
 
 逐条使用投稿技能，先在稿件管理查关键词和完整标题，有匹配条目时核对素材和状态。对仍待投稿的 `ready` 条目，上传并核对表单后，在点击「立即投稿」前执行 `bilibili-batch.py 帐本路径 begin WORD1`。这个操作会复核 MP4 的 SHA-256 并将条目标为 `pending`。在看到成功回执或确认稿件管理中的对应稿件后，用 `confirm` 登记；有 BV 时加 `--bv`，有准确状态时加 `--site-status`。
 
 ```bash
+python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json checkpoint WORD1 form --observation '上传已完成，小B仍未回填分区'
 python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json confirm WORD1 --evidence success-page
 python3 scripts/bilibili-batch.py /workspace/shared/word-story-batch/bilibili-batch.json list
 ```
 
-续跑时复用同一账本、成片和浏览器配置。跳过 `submitted`。先复查 `pending`，有匹配稿件时用 `--evidence matching-management-entry` 补记；没有明确回执时保留 `pending` 供用户处理。同批其他 `ready` 条目仍可按各自授权继续。结束时按单词给出成片路径、稿件状态和可见视频链接。
+`checkpoint` 记录当前阶段、时间和观察到的结果，保留原投稿状态。续跑时复用同一账本、成片和浏览器配置。跳过 `submitted`，先复查 `pending`。有匹配稿件时用 `--evidence matching-management-entry` 补记。提交结果不明确时继续查稿件管理并保留 `pending`，同时处理其他已授权稿件。浏览器、上传和小B的可恢复错误按[投稿技能](.agents/skills/bilibili-video-publish/SKILL.md#投稿中断时续跑)处理。结束时给出每条的稿件状态和可见视频链接。
