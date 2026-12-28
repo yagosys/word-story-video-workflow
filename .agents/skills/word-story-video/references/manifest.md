@@ -9,7 +9,7 @@
   "word": "shelve",
   "phonetic": "/ʃelv/",
   "title": "为什么 shelve 是搁置？",
-  "speech_profile": "word-story-v1",
+  "speech_profile": "tingting-v1",
   "memory": {
     "word_form": "shelf 是架子。记拼写时，把 shelf 词尾的 f 换成 ve，拼成 shelve。",
     "meaning_bridge": "把东西放到架子上 → 暂时收起来不用 → 把计划暂缓处理。",
@@ -27,7 +27,22 @@
 
 以上仅示意格式，链接是占位符，不可用于实际成片。字数长时拆场次；单场字幕显示最多 4 行，超过会验证失败。所有资料都要真实核验。`word` 用英文单词和连字符；图片为已生成或用户授权的本地图片。`fps` 接受 15–30，默认 24。
 
-新一期使用 `word-story-v1`。它固定 eSpeak NG 1.52.0、普通话 `cmn`、英文 `en-us` 和语速 205，渲染器将实际配置写入 `rendered_speech`。少数已校准的例词读音由渲染器统一维护。将 IPA 留给字幕，旁白使用正常单词和句子。需要读其他语言的真实借词时，可用 `"speech_languages": {"quaranta": "it"}` 指定词组的语言。预览示例为 `python3 scripts/render.py --manifest episode.json --preview-narration /tmp/episode-preview.wav`。与锁定配置冲突的 `voice`、`linux_voice` 或 `speech_rate` 会报错。没有 `speech_profile` 的旧脚本仍使用原来的系统声音设置。
+## 婷婷配音
+
+`tingting-v1` 复现用户认可的 `preposterous`。使用 macOS 的 `say -v Tingting -r 200`，每场直接读整段中英混合旁白。用自然短句和标点控制断句，音标放在字幕。回忆停顿用 `pause_after` 控制。渲染器把实际声音、语速和产出音轨所用的 macOS 版本写入 `rendered_speech`。如有 `voice` 或 `speech_rate`，值必须是 `Tingting` 和 `200`。
+
+在装有婷婷声音的 Mac 上，可以直接预览和渲染。Cloud 或 Debian 先把同一份 JSON 交到 Mac 准备配音，再把 ZIP 传回渲染环境。Mac 准备配音时只读每场旁白，无需传图片。若修改旁白，重新生成 ZIP。Cloud 渲染时使用的原 JSON 仍指向该环境内的图片。
+
+```bash
+# macOS
+python3 scripts/render.py --manifest episode.json --prepare-narration episode-tingting.zip
+
+# Codex Cloud，从技能目录运行
+/usr/bin/python3 scripts/render.py --manifest episode.json --narration-bundle episode-tingting.zip --preview-narration /tmp/episode-preview.aiff
+/usr/bin/python3 scripts/render.py --manifest episode.json --narration-bundle episode-tingting.zip --output-dir output
+```
+
+`word-story-v1` 保留给已使用 eSpeak NG 的旧脚本。没有 `speech_profile` 的旧脚本继续使用原系统设置。
 
 ## 词形拆解示例
 

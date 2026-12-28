@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """Render a sourced word-story manifest into a vertical narrated MP4."""
 import argparse
+import hashlib
 import html
 import json
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-try:
-    from PIL import Image, ImageDraw, ImageFont, ImageOps
-except ImportError:
-    raise SystemExit('Missing dependency: Pillow. Install it in the Python environment first.')
-
 W, H = 720, 1280
+TINGTING_SPEECH = {'profile': 'tingting-v1', 'engine': 'say', 'voice': 'Tingting', 'rate': 200}
 SERIES_SPEECH = {
     'profile': 'word-story-v1',
     'engine': 'eSpeak NG',
@@ -37,7 +36,7 @@ SERIES_PRONUNCIATIONS = {
 }
 PRONUNCIATION_WORD = re.compile(r'\b(?:' + '|'.join(SERIES_PRONUNCIATIONS) + r')\b', re.IGNORECASE | re.ASCII)
 ENGLISH_RUN = r"[A-Za-z]+(?:[’'\-][A-Za-z]+)*(?:[ \t]+[A-Za-z]+(?:[’'\-][A-Za-z]+)*)*"
-LOCAL_ESPEAK = Path(__file__).resolve().parents[4] / '.cloud-runtime/bin/espeak-ng'
+LOCAL_ESPEAK = (Path(__file__).resolve().parent / '../../../../.cloud-runtime/bin/espeak-ng').resolve()
 if sys.platform == 'darwin':
     SPEECH_ENGINE = 'say'
     FONT = Path('/System/Library/Fonts/STHeiti Medium.ttc')
@@ -58,6 +57,11 @@ def run(args):
 
 def resolve_speech(data):
     profile = data.get('speech_profile')
+    if profile == TINGTING_SPEECH['profile']:
+        check_tingting_settings(data)
+        if sys.platform != 'darwin' or not shutil.which('/usr/bin/say'):
+            raise ValueError('tingting-v1 requires macOS Tingting. Prepare a narration ZIP on a Mac and pass --narration-bundle.')
+        return '/usr/bin/say', {**TINGTING_SPEECH, 'macos_version': platform.mac_ver()[0]}
     if profile is None:
         engine = 'say' if SPEECH_ENGINE == 'say' else 'eSpeak NG'
         voice = data.get('voice', 'Tingting') if engine == 'say' else data.get('linux_voice', 'cmn')
@@ -83,6 +87,73 @@ def resolve_speech(data):
         if result.returncode == 0 and re.search(rf'eSpeak NG\s+text-to-speech:\s+{re.escape(version)}(?=\s|$)', result.stdout):
             return engine, SERIES_SPEECH.copy()
     raise ValueError(f'{profile} requires eSpeak NG {version}; install the approved engine before rendering')
+
+
+def check_tingting_settings(data):
+    if data.get('speech_profile') != TINGTING_SPEECH['profile']:
+        raise ValueError('Narration bundles require speech_profile tingting-v1')
+    if (data.get('voice', TINGTING_SPEECH['voice']) != TINGTING_SPEECH['voice']
+            or data.get('speech_rate', TINGTING_SPEECH['rate']) != TINGTING_SPEECH['rate']
+            or 'linux_voice' in data or data.get('speech_languages')):
+        raise ValueError('tingting-v1 fixes the same Apple Tingting voice and rate 200 for the entire narration')
+
+
+def scene_receipt(scene, audio):
+    return {
+        'text_sha256': hashlib.sha256(scene['narration'].encode('utf-8')).hexdigest(),
+        'audio_sha256': hashlib.sha256(audio).hexdigest(),
+    }
+
+
+def narration_name(number):
+    return f'{number + 1:02d}.aiff'
+
+
+def prepare_narration(data, word, target):
+    check_tingting_settings(data)
+    if target.suffix.lower() != '.zip' or target.exists():
+        raise ValueError('Provide a new .zip path for the narration bundle')
+    engine, speech = resolve_speech(data)
+    with tempfile.TemporaryDirectory(prefix='word-voice-') as temporary:
+        files = []
+        receipts = []
+        for i, scene in enumerate(data['scenes']):
+            path = Path(temporary) / narration_name(i)
+            synthesize(engine, speech, scene['narration'], path, {})
+            files.append(path)
+            receipts.append(scene_receipt(scene, path.read_bytes()))
+        with zipfile.ZipFile(target, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in files:
+                archive.write(path, path.name)
+            archive.writestr('narration.json', json.dumps({'word': word, 'speech': speech, 'scenes': receipts}))
+
+
+def read_narration(data, word, bundle, temp):
+    check_tingting_settings(data)
+    names = [narration_name(i) for i in range(len(data['scenes']))]
+    with zipfile.ZipFile(bundle) as archive:
+        if sorted(archive.namelist()) != sorted([*names, 'narration.json']):
+            raise ValueError('The narration bundle must contain exactly one audio file per scene and its receipt')
+        receipt = json.loads(archive.read('narration.json'))
+        if not isinstance(receipt, dict) or receipt.get('word') != word:
+            raise ValueError('The narration bundle belongs to a different episode')
+        speech = receipt.get('speech')
+        if (not isinstance(speech, dict)
+                or any(speech.get(key) != value for key, value in TINGTING_SPEECH.items())
+                or not isinstance(speech.get('macos_version'), str) or not speech['macos_version']):
+            raise ValueError('The narration bundle does not record the approved macOS Tingting settings')
+        records = receipt.get('scenes')
+        if not isinstance(records, list) or len(records) != len(names):
+            raise ValueError('The narration receipt does not cover every scene')
+        files = []
+        for i, name in enumerate(names):
+            payload = archive.read(name)
+            if records[i] != scene_receipt(data['scenes'][i], payload):
+                raise ValueError(f'Scene {i + 1}: narration text or audio changed; regenerate the bundle on the Mac')
+            path = temp / name
+            path.write_bytes(payload)
+            files.append(path)
+    return files, speech
 
 
 def tagged_narration(text, languages):
@@ -148,10 +219,21 @@ def fit_lines(draw, text, font, max_width):
     return lines
 
 
-def validate(data):
+def validate_narration(data):
     word = data.get('word', '')
     if not re.fullmatch(r'[A-Za-z]+(?:-[A-Za-z]+)*', word):
         raise ValueError('word must contain only English letters and hyphens')
+    scenes = data.get('scenes')
+    if not isinstance(scenes, list) or not 6 <= len(scenes) <= 8:
+        raise ValueError('provide 6–8 scenes')
+    for n, scene in enumerate(scenes, 1):
+        if not isinstance(scene, dict) or not isinstance(scene.get('narration'), str) or not scene['narration'].strip():
+            raise ValueError(f'scene {n} missing narration')
+    return word.lower()
+
+
+def validate(data):
+    word = validate_narration(data)
     for key in ('title', 'phonetic'):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise ValueError(f'missing {key}')
@@ -164,11 +246,9 @@ def validate(data):
         parsed = urlparse(s['url'])
         if parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.hostname in ('example.org', 'example.com'):
             raise ValueError('each source needs a real http(s) URL, not a placeholder')
-    scenes = data.get('scenes')
-    if not isinstance(scenes, list) or not 6 <= len(scenes) <= 8:
-        raise ValueError('provide 6–8 scenes')
+    scenes = data['scenes']
     for n, s in enumerate(scenes, 1):
-        for key in ('heading', 'hero', 'subtitle', 'narration', 'image', 'credit'):
+        for key in ('heading', 'hero', 'subtitle', 'image', 'credit'):
             if not isinstance(s.get(key), str) or not s[key].strip():
                 raise ValueError(f'scene {n} missing {key}')
         img = Path(s['image'])
@@ -189,10 +269,12 @@ def validate(data):
         raise ValueError('speech_languages must map spoken phrases to eSpeak NG language tags')
     if not 15 <= int(data.get('fps', 24)) <= 30:
         raise ValueError('fps must be 15–30')
-    return word.lower()
+    return word
 
 
 def make_overlay(scene, number, path):
+    from PIL import Image, ImageDraw, ImageFont
+
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     def font(size):
@@ -232,6 +314,8 @@ def make_overlay(scene, number, path):
 
 
 def background(src, dest):
+    from PIL import Image, ImageOps
+
     with Image.open(src) as im:
         fitted = ImageOps.fit(im.convert('RGB'), (800, 1422), method=Image.Resampling.LANCZOS)
         fitted.save(dest, quality=94)
@@ -249,17 +333,41 @@ def main():
     modes = p.add_mutually_exclusive_group()
     modes.add_argument('--check-only', action='store_true')
     modes.add_argument('--preview-narration', type=Path, help='Synthesize the first scene for an audio check')
+    modes.add_argument('--prepare-narration', type=Path, help='Create a Tingting narration ZIP on macOS')
+    p.add_argument('--narration-bundle', type=Path, help='Use an existing Tingting narration ZIP')
     args = p.parse_args()
     data = json.loads(args.manifest.read_text(encoding='utf-8'))
-    word = validate(data)
-    engine, speech = resolve_speech(data)
+    if args.prepare_narration:
+        if args.narration_bundle:
+            p.error('--prepare-narration cannot be combined with --narration-bundle')
+        prepare_narration(data, validate_narration(data), args.prepare_narration)
+        print(args.prepare_narration)
+        return
+
+    with tempfile.TemporaryDirectory(prefix='word-video-') as tmp:
+        render(data, args, Path(tmp))
+
+
+def render(data, args, temp):
+    word = validate_narration(data) if args.preview_narration else validate(data)
+    audio_files = None
+    if args.narration_bundle:
+        try:
+            audio_files, speech = read_narration(data, word, args.narration_bundle, temp)
+        except (OSError, zipfile.BadZipFile) as error:
+            raise ValueError(f'Cannot read the narration bundle: {error}') from error
+    else:
+        engine, speech = resolve_speech(data)
     languages = data.get('speech_languages', {})
     suffix = '.aiff' if speech['engine'] == 'say' else '.wav'
     if args.preview_narration:
         preview = args.preview_narration
         if preview.suffix.lower() != suffix or preview.exists():
             raise ValueError(f'Provide a new {suffix} path for the narration preview')
-        synthesize(engine, speech, data['scenes'][0]['narration'], preview, languages)
+        if audio_files:
+            shutil.copyfile(audio_files[0], preview)
+        else:
+            synthesize(engine, speech, data['scenes'][0]['narration'], preview, languages)
         print(preview)
         return
 
@@ -274,35 +382,36 @@ def main():
     script_file = args.output_dir / (word + '-script.json')
     if any(x.exists() for x in (target, sources_file, script_file)):
         raise SystemExit(f'Output already exists for {word}; choose another output directory or move the existing files.')
-    with tempfile.TemporaryDirectory(prefix='word-video-') as tmp:
-        temp = Path(tmp)
-        scenes = data['scenes']
-        for i, scene in enumerate(scenes):
-            make_overlay(scene, i + 1, temp / f'{i}-overlay.png')
-            background(scene['image'], temp / f'{i}-bg.jpg')
-        if args.check_only:
-            print(f'Validated {word}: {len(scenes)} scenes, {len(data["sources"])} sources')
-            return
-        clips = []
-        for i, scene in enumerate(scenes):
+    scenes = data['scenes']
+    for i, scene in enumerate(scenes):
+        make_overlay(scene, i + 1, temp / f'{i}-overlay.png')
+        background(scene['image'], temp / f'{i}-bg.jpg')
+    if args.check_only:
+        print(f'Validated {word}: {len(scenes)} scenes, {len(data["sources"])} sources')
+        return
+    clips = []
+    for i, scene in enumerate(scenes):
+        if audio_files:
+            narration = audio_files[i]
+        else:
             narration = temp / f'{i}{suffix}'
-            clip = temp / f'{i}.mov'
             synthesize(engine, speech, scene['narration'], narration, languages)
-            seconds = duration(narration) + scene.get('pause_after', 0.25)
-            fps = str(data.get('fps', 24))
-            graph = "[0:v]crop=720:1280:x='40+20*sin(t/4)':y='70+30*sin(t/5)'[bg];[bg][1:v]overlay=x=0:y='if(lt(t,0.5),40*(1-t/0.5),0)':shortest=1,format=yuv420p[v]"
-            run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-bg.jpg'), '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-overlay.png'), '-i', str(narration), '-filter_complex', graph, '-map', '[v]', '-map', '2:a', '-af', 'apad', '-t', f'{seconds:.3f}', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'pcm_s16le', str(clip)])
-            clips.append(clip)
-        # concat list has controlled filenames under tempfile, not user-provided paths.
-        listing = temp / 'concat.txt'
-        listing.write_text(''.join(f"file '{x.name}'\n" for x in clips), encoding='utf-8')
-        built = temp / 'video.mp4'
-        # Encode AAC once so each scene transition avoids separate encoder priming.
-        run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '1', '-i', str(listing), '-c:v', 'copy', '-c:a', 'aac', '-af', 'aresample=async=1:first_pts=0', '-movflags', '+faststart', str(built)])
-        secs = duration(built)
-        if not 40 <= secs <= 90:
-            raise SystemExit(f'Rendered duration {secs:.1f}s is outside 40–90s; revise narration and try again.')
-        shutil.copyfile(built, target)
+        clip = temp / f'{i}.mov'
+        seconds = duration(narration) + scene.get('pause_after', 0.25)
+        fps = str(data.get('fps', 24))
+        graph = "[0:v]crop=720:1280:x='40+20*sin(t/4)':y='70+30*sin(t/5)'[bg];[bg][1:v]overlay=x=0:y='if(lt(t,0.5),40*(1-t/0.5),0)':shortest=1,format=yuv420p[v]"
+        run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-bg.jpg'), '-loop', '1', '-framerate', fps, '-i', str(temp / f'{i}-overlay.png'), '-i', str(narration), '-filter_complex', graph, '-map', '[v]', '-map', '2:a', '-af', 'apad', '-t', f'{seconds:.3f}', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'pcm_s16le', str(clip)])
+        clips.append(clip)
+    # The concat list uses controlled filenames instead of user-provided paths.
+    listing = temp / 'concat.txt'
+    listing.write_text(''.join(f"file '{x.name}'\n" for x in clips), encoding='utf-8')
+    built = temp / 'video.mp4'
+    # Encode AAC once so each scene transition avoids separate encoder priming.
+    run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '1', '-i', str(listing), '-c:v', 'copy', '-c:a', 'aac', '-af', 'aresample=async=1:first_pts=0', '-movflags', '+faststart', str(built)])
+    secs = duration(built)
+    if not 40 <= secs <= 90:
+        raise SystemExit(f'Rendered duration {secs:.1f}s is outside 40–90s; revise narration and try again.')
+    shutil.copyfile(built, target)
     lines = [f'# {data["title"]}', '', f'单词：{data["word"]} {data["phonetic"]}', '', '## 来源', '']
     for s in data['sources']:
         lines.append(f'- [{s["label"]}]({s["url"]})：{s["supports"]}')
@@ -316,5 +425,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as e:
+    except (ValueError, OSError, subprocess.CalledProcessError) as e:
         raise SystemExit(f'Error: {e}')
+    except ImportError as e:
+        if e.name != 'PIL':
+            raise
+        raise SystemExit('Missing dependency: Pillow. Install it in the Python environment first.')
