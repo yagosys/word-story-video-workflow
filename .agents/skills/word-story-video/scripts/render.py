@@ -25,6 +25,17 @@ SERIES_SPEECH = {
     'english_voice': 'en-us',
     'rate': 205,
 }
+SERIES_PRONUNCIATIONS = {
+    'quarantine': "kw'O:r@nt,i:n",
+    'quarantined': "kw'O:r@nt,i:nd",
+    'nostalgia': "nO:st'aldZ@",
+    'resilient': "rIz'Ilj@nt",
+    'companion': "k@mp'anj@n",
+    'circumspect': "s'3k@mspEkt",
+    'rehearse': "r@h'3s",
+    'rehearsing': "r@h'3sIN",
+}
+PRONUNCIATION_WORD = re.compile(r'\b(?:' + '|'.join(SERIES_PRONUNCIATIONS) + r')\b', re.IGNORECASE | re.ASCII)
 ENGLISH_RUN = r"[A-Za-z]+(?:[’'\-][A-Za-z]+)*(?:[ \t]+[A-Za-z]+(?:[’'\-][A-Za-z]+)*)*"
 LOCAL_ESPEAK = Path(__file__).resolve().parents[4] / '.cloud-runtime/bin/espeak-ng'
 if sys.platform == 'darwin':
@@ -76,6 +87,10 @@ def resolve_speech(data):
 
 def tagged_narration(text, languages):
     def voice_tag(locale, phrase):
+        if locale == SERIES_SPEECH['english_voice']:
+            phrase = PRONUNCIATION_WORD.sub(
+                lambda word: ' [[' + SERIES_PRONUNCIATIONS[word[0].lower()] + ']] ', phrase
+            )
         return f' <voice name="{locale}"> {html.escape(phrase, quote=False)} </voice> '
 
     def tag_english(section):
