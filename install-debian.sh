@@ -4,13 +4,15 @@ set -euo pipefail
 install_browser=true
 install_codex=false
 install_desktop=false
+install_x11_tools=false
 for option in "$@"; do
   case "$option" in
     --render-only) install_browser=false ;;
     --with-codex) install_codex=true ;;
     --with-desktop) install_desktop=true ;;
+    --with-x11-tools) install_x11_tools=true ;;
     -h|--help)
-      echo 'Usage: ./install-debian.sh [--render-only | --with-desktop] [--with-codex]'
+      echo 'Usage: ./install-debian.sh [--render-only | --with-desktop] [--with-codex] [--with-x11-tools]'
       exit 0 ;;
     *) echo "Unknown option: $option" >&2; exit 2 ;;
   esac
@@ -34,10 +36,14 @@ fi
 
 packages=(ca-certificates espeak-ng ffmpeg fonts-dejavu-core fonts-noto-cjk git python3 python3-pil)
 if [[ "$install_browser" == true ]] && ! command -v cloud-agent-browser-runtime >/dev/null; then
-  packages+=(scrot xclip xdotool)
+  install_x11_tools=true
+  packages+=(scrot)
   if ! command -v chromium google-chrome google-chrome-stable >/dev/null; then
     packages+=(chromium)
   fi
+fi
+if [[ "$install_x11_tools" == true ]]; then
+  packages+=(xclip xdotool)
 fi
 if [[ "$install_codex" == true ]]; then
   packages+=(curl)
@@ -81,4 +87,8 @@ PY
 ffmpeg -hide_banner -encoders | awk '$2 == "libx264" { found = 1 } END { exit !found }'
 ffprobe -version >/dev/null
 espeak-ng -q -v cmn '安装完成。'
+if [[ "$install_x11_tools" == true ]]; then
+  command -v xdotool >/dev/null
+  command -v xclip >/dev/null
+fi
 echo 'Video rendering dependencies are ready.'
