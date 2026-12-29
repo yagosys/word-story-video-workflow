@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import platform
 import re
 import shutil
@@ -16,6 +17,7 @@ from urllib.parse import urlparse
 
 W, H = 720, 1280
 TINGTING_SPEECH = {'profile': 'tingting-v1', 'engine': 'say', 'voice': 'Tingting', 'rate': 200}
+VOXCPM_PROFILE = 'voxcpm2-v1'
 SERIES_SPEECH = {
     'profile': 'word-story-v1',
     'engine': 'eSpeak NG',
@@ -53,6 +55,42 @@ else:
 
 def run(args):
     subprocess.run(args, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def voxcpm_command():
+    if sys.platform != 'darwin' or platform.machine() != 'arm64':
+        return None
+    local = Path.home() / '.local/share/word-story-video'
+    python = Path(os.environ.get('WORD_STORY_VOXCPM_PYTHON', local / 'voxcpm-venv/bin/python')).expanduser()
+    model = Path(os.environ.get('WORD_STORY_VOXCPM_MODEL', local / 'VoxCPM2')).expanduser()
+    model_files = ('config.json', 'tokenizer.json', 'tokenizer_config.json', 'model.safetensors', 'audiovae.pth')
+    if not python.is_file() or not os.access(python, os.X_OK):
+        return None
+    if not all((model / name).is_file() for name in model_files):
+        return None
+    helper = Path(__file__).with_name('voxcpm_narration.py').absolute()
+    return [str(python.absolute()), str(helper), str(model.absolute())]
+
+
+def preferred_speech_profile():
+    command = voxcpm_command()
+    if command:
+        try:
+            result = subprocess.run([*command, '--check'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return TINGTING_SPEECH['profile']
+        if result.returncode == 0:
+            return VOXCPM_PROFILE
+    return TINGTING_SPEECH['profile']
+
+
+def generate_voxcpm(command, scenes, directory):
+    request = directory / 'voxcpm-request.json'
+    receipt = directory / 'voxcpm-receipt.json'
+    request.write_text(json.dumps([scene['narration'] for scene in scenes], ensure_ascii=False), encoding='utf-8')
+    run([*command, str(request), str(receipt)])
+    files = [directory / f'voxcpm-{number + 1:02d}.wav' for number in range(len(scenes))]
+    return files, json.loads(receipt.read_text(encoding='utf-8'))
 
 
 def resolve_speech(data):
@@ -328,14 +366,22 @@ def duration(path):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--manifest', required=True, type=Path)
+    p.add_argument('--manifest', type=Path)
     p.add_argument('--output-dir', type=Path, default=Path.cwd())
     modes = p.add_mutually_exclusive_group()
     modes.add_argument('--check-only', action='store_true')
     modes.add_argument('--preview-narration', type=Path, help='Synthesize the first scene for an audio check')
     modes.add_argument('--prepare-narration', type=Path, help='Create a Tingting narration ZIP on macOS')
+    modes.add_argument('--preferred-speech-profile', action='store_true', help='Print the available local speech profile')
     p.add_argument('--narration-bundle', type=Path, help='Use an existing Tingting narration ZIP')
     args = p.parse_args()
+    if args.preferred_speech_profile:
+        if args.manifest or args.narration_bundle:
+            p.error('--preferred-speech-profile does not take a manifest or narration bundle')
+        print(preferred_speech_profile())
+        return
+    if not args.manifest:
+        p.error('--manifest is required for rendering or preparing narration')
     data = json.loads(args.manifest.read_text(encoding='utf-8'))
     if args.prepare_narration:
         if args.narration_bundle:
@@ -351,7 +397,14 @@ def main():
 def render(data, args, temp):
     word = validate_narration(data) if args.preview_narration else validate(data)
     audio_files = None
-    if args.narration_bundle:
+    vox = None
+    if data.get('speech_profile') == VOXCPM_PROFILE:
+        if args.narration_bundle or any(key in data for key in ('voice', 'linux_voice', 'speech_rate', 'speech_languages')):
+            raise ValueError('voxcpm2-v1 uses its own fixed voice settings and cannot use a Tingting bundle')
+        vox = voxcpm_command()
+        if not vox:
+            raise ValueError('voxcpm2-v1 needs a local Apple Silicon Mac with the VoxCPM environment and weights')
+    elif args.narration_bundle:
         try:
             audio_files, speech = read_narration(data, word, args.narration_bundle, temp)
         except (OSError, zipfile.BadZipFile) as error:
@@ -359,11 +412,13 @@ def render(data, args, temp):
     else:
         engine, speech = resolve_speech(data)
     languages = data.get('speech_languages', {})
-    suffix = '.aiff' if speech['engine'] == 'say' else '.wav'
+    suffix = '.aiff' if not vox and speech['engine'] == 'say' else '.wav'
     if args.preview_narration:
         preview = args.preview_narration
         if preview.suffix.lower() != suffix or preview.exists():
             raise ValueError(f'Provide a new {suffix} path for the narration preview')
+        if vox:
+            audio_files, _ = generate_voxcpm(vox, data['scenes'][:1], temp)
         if audio_files:
             shutil.copyfile(audio_files[0], preview)
         else:
@@ -387,8 +442,12 @@ def render(data, args, temp):
         make_overlay(scene, i + 1, temp / f'{i}-overlay.png')
         background(scene['image'], temp / f'{i}-bg.jpg')
     if args.check_only:
+        if vox:
+            run([*vox, '--check'])
         print(f'Validated {word}: {len(scenes)} scenes, {len(data["sources"])} sources')
         return
+    if vox:
+        audio_files, speech = generate_voxcpm(vox, scenes, temp)
     clips = []
     for i, scene in enumerate(scenes):
         if audio_files:

@@ -44,6 +44,19 @@ python3 scripts/render.py --manifest episode.json --prepare-narration episode-ti
 
 `word-story-v1` 保留给已使用 eSpeak NG 的旧脚本。没有 `speech_profile` 的旧脚本继续使用原系统设置。
 
+## 本机 VoxCPM2 配音
+
+在本机 Apple Silicon Mac 上，从技能目录运行 `python3 scripts/render.py --preferred-speech-profile`。有可用的 VoxCPM2 本地权重、Python 环境和 MPS 时，输出 `voxcpm2-v1`，否则输出 `tingting-v1`。新一期把选到的值写入 `speech_profile`。Codex Cloud 和 Linux 直接按上文使用 `tingting-v1`。已有脚本按原来的 `speech_profile` 渲染。
+
+本机默认查找 `~/.local/share/word-story-video/VoxCPM2` 的模型文件和 `~/.local/share/word-story-video/voxcpm-venv/bin/python`。已有模型与环境时，可分别设置 `WORD_STORY_VOXCPM_MODEL` 和 `WORD_STORY_VOXCPM_PYTHON` 指向现有目录和解释器，或在默认位置放符号链接。已验证的组合是 Python 3.12、`voxcpm==2.0.3` 和 `torch==2.11.0`。用独立环境安装这两个包并准备 [OpenBMB VoxCPM2 权重](https://huggingface.co/openbmb/VoxCPM2)。配音过程只读本地权重。
+
+```bash
+python3 scripts/render.py --manifest episode.json --preview-narration /tmp/episode-preview.wav
+python3 scripts/render.py --manifest episode.json --output-dir output
+```
+
+模型为整期设计一个清晰的普通话女声，并用首场合成音频作为后续场次的音色参考。`rendered_speech` 记录模型、实际设备、版本和采样率。逐期核对英文目标词、例句和答案的读音。`voxcpm2-v1` 使用固定配音设置，婷婷配音 ZIP 仍使用 `tingting-v1`。
+
 ## 词形拆解示例
 
 以 `serendipity` 为例，先找真实构成和熟悉的参照，再决定是否补充拼写助记。
