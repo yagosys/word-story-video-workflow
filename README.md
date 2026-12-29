@@ -71,6 +71,21 @@ runcmd:
 
 Codex Cloud 使用 `tingting-v1`，复用 `preposterous` 的 macOS 婷婷女声和语速 200。Cloud 负责编写脚本、生成画面、渲染和投稿，Mac 用同一份脚本生成配音 ZIP，再传回 Cloud 合成。可从当前 Codex 工作区通过已授权的官方 SSH 或文件附件传输。缺少可用 Mac 时，先保留脚本和画面，等配音就绪再成片。命令见[婷婷配音](.agents/skills/word-story-video/references/manifest.md#婷婷配音)。投稿页按实际制作方式核对 AI 创作声明。
 
+## 原著连载与续读
+
+使用 `$word-story-video` 从指定原著选词时，为同一本书的每个版本保存一份阅读进度。自动取页使用含可复制文字的 PDF。用安装了 `pypdf` 的 Python 执行下列命令。若当前环境缺少这个包，可在自己的 Python 虚拟环境中运行 `python -m pip install pypdf`。
+
+从仓库根目录运行，替换示例书名、版本和 PDF 路径。`--body-start` 填正文首页在 PDF 阅读器中的物理页序号，从 1 起算。
+
+```bash
+book_pages=.agents/skills/word-story-video/scripts/book-pages.py
+python3 "$book_pages" novel-reading-progress.json init --book '书名' --edition '出版社和译者'
+python3 "$book_pages" novel-reading-progress.json attach /absolute/path/to/book.pdf --body-start 9
+python3 "$book_pages" novel-reading-progress.json next
+```
+
+`next` 给出正文相对页序、PDF 页序和以前选过的词。完成本页约定的工作后，用返回的正文页序和实际选词执行 `finish`，例如 `python3 "$book_pages" novel-reading-progress.json finish 1 --words lucid candid`。用户要求投稿时，收到约定稿件的 B 站回执后再推进。中断后重复执行 `next` 会取回同一页。需要跨环境续跑时，复用进度文件和同一份 PDF，并用原来的正文起始页重新绑定新路径。请将原著 PDF 放在仓库外。
+
 ## 批量投稿与续跑
 
 先为本次授权的每一条成片确定可以查重的标题。每条独立保存 MP4、脚本和来源。把账本放在同一个输出目录，并在每条通过画面及音轨检查后登记成片。

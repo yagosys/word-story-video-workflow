@@ -8,3 +8,11 @@ __pycache__/
 *-script.json
 *-sources.md
 *-assets/
+reading-progress.json
+*-reading-progress.json
+reading-progress.json.lock
+*-reading-progress.json.lock
+bilibili-batch.json
+*-bilibili-batch.json
+bilibili-batch.lock
+*-bilibili-batch.lock
